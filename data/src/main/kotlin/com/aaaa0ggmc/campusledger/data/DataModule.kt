@@ -102,6 +102,7 @@ class DataContainer(context: Context) {
     val meta: MetaRepository = MetaRepositoryImpl(db)
     val subscriptions: SubscriptionRepository = SubscriptionRepositoryImpl(db, clock, entryImpl, rates)
     val auditLog: MetaAuditLog = MetaAuditLog(db)
+    val safeStorage: SafeStorage = SafeStorage(db)
 
     /** 持久化任意键值（供上层保存当前账本 ID、主题模式、Agent 授权列表等轻量偏好）。 */
     suspend fun getMeta(key: String): String? = db.meta().get(key)?.value

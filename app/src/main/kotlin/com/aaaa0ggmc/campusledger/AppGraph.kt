@@ -14,8 +14,17 @@ import com.aaaa0ggmc.campusledger.core.MetaRepository
 import com.aaaa0ggmc.campusledger.core.RateRepository
 import com.aaaa0ggmc.campusledger.core.SubscriptionRepository
 import com.aaaa0ggmc.campusledger.data.DataContainer
+import com.aaaa0ggmc.campusledger.data.SafeStorage
 import com.aaaa0ggmc.campusledger.importers.AlipayCsvSource
 import com.aaaa0ggmc.campusledger.importers.WechatXlsxSource
+import com.aaaa0ggmc.campusledger.importers.hust.HustCardSource
+import com.aaaa0ggmc.campusledger.importers.hust.HustCasClient
+import com.aaaa0ggmc.campusledger.importers.hust.HustCookie
+import com.aaaa0ggmc.campusledger.importers.hust.HustEcardClient
+import com.aaaa0ggmc.campusledger.importers.hust.HustHttpSession
+import com.aaaa0ggmc.campusledger.importers.hust.HustLoginChallenge
+import com.aaaa0ggmc.campusledger.importers.hust.HustLoginOutcome
+import com.aaaa0ggmc.campusledger.importers.hust.HustMfaChallenge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -58,6 +68,8 @@ object AppGraph {
     private lateinit var persistentGrantStore: PersistentGrantStore
     lateinit var agentGateway: AgentGateway
         private set
+    lateinit var hust: HustSessionController
+        private set
 
     val alipaySource: ImportSource = AlipayCsvSource()
     val wechatSource: ImportSource = WechatXlsxSource()
@@ -83,12 +95,14 @@ object AppGraph {
             container = dc
             persistentGrantStore = PersistentGrantStore(dc, _grantsFlow, scope)
             agentGateway = AgentGateway(dc.entries, persistentGrantStore, dc.auditLog, dc.clock)
+            hust = HustSessionController(dc.safeStorage)
         }
         val dc = requireContainer()
         scope.launch {
             dc.meta.ensureDefaults()
             dc.auditLog.loadIfNeeded()
             persistentGrantStore.load()
+            hust.restoreFromSafeStorage()
             dc.getMeta(KEY_THEME)?.let { raw ->
                 runCatching { ThemeMode.valueOf(raw) }.getOrNull()?.let { _themeMode.value = it }
             }
@@ -198,5 +212,135 @@ private class PersistentGrantStore(
 
     companion object {
         private const val KEY_GRANTS = "agent_grants_v1"
+    }
+}
+
+data class HustConnectionState(
+    val connected: Boolean = false,
+    val persisted: Boolean = false,
+    val safeStorageAvailable: Boolean = false,
+    val username: String? = null,
+    val account: String? = null,
+)
+
+/**
+ * HUST 校园卡会话控制器：封装 CAS 登录、2FA 提交、SafeStorage 加密持久化或一次性登录、以及流水拉取。
+ */
+class HustSessionController(private val safeStorage: SafeStorage) {
+    private val http = HustHttpSession()
+    private val cas = HustCasClient(http)
+    private val ecard = HustEcardClient(cas)
+    val source: ImportSource = HustCardSource(ecard)
+
+    private val _state = MutableStateFlow(HustConnectionState(safeStorageAvailable = safeStorage.isAvailable))
+    val state: StateFlow<HustConnectionState> = _state.asStateFlow()
+
+    suspend fun restoreFromSafeStorage() = withContext(Dispatchers.IO) {
+        val raw = safeStorage.getSecret(KEY_HUST_SESSION) ?: return@withContext
+        runCatching {
+            val o = JSONObject(raw)
+            val arr = o.getJSONArray("cookies")
+            val cookies = (0 until arr.length()).map { i ->
+                val c = arr.getJSONObject(i)
+                HustCookie(c.getString("n"), c.getString("v"), c.getString("d"), c.getString("p"))
+            }
+            if (cookies.isNotEmpty()) {
+                http.restoreCookies(cookies)
+                val acc = o.optString("account").ifBlank { null }
+                ecard.cachedAccount = acc
+                _state.value = HustConnectionState(
+                    connected = true,
+                    persisted = true,
+                    safeStorageAvailable = safeStorage.isAvailable,
+                    username = o.optString("un").ifBlank { null },
+                    account = acc,
+                )
+            }
+        }
+    }
+
+    suspend fun beginLogin(): Result<HustLoginChallenge> = withContext(Dispatchers.IO) {
+        cas.beginLogin()
+    }
+
+    suspend fun refreshCaptcha(): Result<ByteArray> = withContext(Dispatchers.IO) {
+        cas.refreshCaptcha()
+    }
+
+    suspend fun submitCredentials(
+        challenge: HustLoginChallenge,
+        username: String,
+        password: String,
+        captchaCode: String,
+        rememberInSafeStorage: Boolean,
+    ): HustLoginOutcome = withContext(Dispatchers.IO) {
+        val outcome = cas.submitCredentials(challenge, username, password, captchaCode)
+        if (outcome is HustLoginOutcome.Success) {
+            onAuthenticated(username.trim(), rememberInSafeStorage)
+        }
+        outcome
+    }
+
+    suspend fun submitMfa(
+        mfa: HustMfaChallenge,
+        phoneCode: String,
+        username: String,
+        rememberInSafeStorage: Boolean,
+    ): HustLoginOutcome = withContext(Dispatchers.IO) {
+        val outcome = cas.submitMfa(mfa, phoneCode)
+        if (outcome is HustLoginOutcome.Success) {
+            onAuthenticated(username.trim(), rememberInSafeStorage)
+        }
+        outcome
+    }
+
+    suspend fun fetchRecentMonths(months: Int): Result<List<com.aaaa0ggmc.campusledger.core.ImportedEntry>> =
+        withContext(Dispatchers.IO) {
+            val res = ecard.fetchRecentMonths(monthCount = months)
+            if (res.isSuccess) {
+                val cur = _state.value
+                val acc = ecard.cachedAccount ?: cur.account
+                _state.value = cur.copy(account = acc)
+                if (cur.persisted) persistSession(cur.username, acc)
+            } else if (res.exceptionOrNull()?.message?.startsWith("SESSION_EXPIRED") == true) {
+                _state.value = _state.value.copy(connected = false)
+            }
+            res
+        }
+
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        http.clearCookies()
+        ecard.cachedAccount = null
+        safeStorage.clearSecret(KEY_HUST_SESSION)
+        _state.value = HustConnectionState(safeStorageAvailable = safeStorage.isAvailable)
+    }
+
+    private suspend fun onAuthenticated(username: String, remember: Boolean) {
+        val acc = runCatching { ecard.fetchAccount() }.getOrNull()
+        val saved = if (remember && safeStorage.isAvailable) persistSession(username, acc) else false
+        _state.value = HustConnectionState(
+            connected = true,
+            persisted = saved,
+            safeStorageAvailable = safeStorage.isAvailable,
+            username = username.ifBlank { null },
+            account = acc,
+        )
+    }
+
+    private suspend fun persistSession(username: String?, account: String?): Boolean {
+        val arr = JSONArray()
+        http.snapshotCookies().forEach { c ->
+            arr.put(JSONObject().put("n", c.name).put("v", c.value).put("d", c.domain).put("p", c.path))
+        }
+        val payload = JSONObject()
+            .put("un", username.orEmpty())
+            .put("account", account.orEmpty())
+            .put("cookies", arr)
+            .toString()
+        return safeStorage.putSecret(KEY_HUST_SESSION, payload)
+    }
+
+    companion object {
+        private const val KEY_HUST_SESSION = "hust_cas_session_v1"
     }
 }

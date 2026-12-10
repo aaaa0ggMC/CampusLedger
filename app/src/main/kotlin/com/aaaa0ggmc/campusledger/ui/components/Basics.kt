@@ -23,6 +23,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -118,6 +120,7 @@ fun LInput(
     placeholder: String,
     modifier: Modifier = Modifier,
     mono: Boolean = false,
+    password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
 ) {
     val c = LT.c
@@ -136,7 +139,10 @@ fun LInput(
                     fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
                 ),
                 cursorBrush = SolidColor(c.vermilion),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (password) KeyboardType.Password else keyboardType,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

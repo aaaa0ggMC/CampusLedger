@@ -50,12 +50,13 @@ fun ImportScreen() {
     val cats by AppGraph.meta.observeCategories().collectAsState(emptyList())
     val currentLedger = ledgers.firstOrNull { it.id == ledgerId } ?: ledgers.firstOrNull()
     val baseCur = currentLedger?.baseCurrency ?: "CNY"
+    val hustConn by AppGraph.hust.state.collectAsState()
 
     var pendingSource by remember { mutableStateOf<Pair<String, ImportSource>?>(null) }
     var preview by remember { mutableStateOf<ImportPreview?>(null) }
     var lastBatch by remember { mutableStateOf<LastBatch?>(null) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
-    var showHustInfo by remember { mutableStateOf(false) }
+    var showHustOverlay by remember { mutableStateOf(false) }
     var showNotifyInfo by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -203,9 +204,9 @@ fun ImportScreen() {
                 SourceCardRow(
                     glyph = "华",
                     name = "HUST 校园",
-                    desc = "从华中科技大学校园卡同步流水，支持后续定时同步",
-                    state = "配置说明",
-                ) { showHustInfo = true }
+                    desc = "CAS 登录拉取校园卡流水，支持 2FA 与 SafeStorage 保存会话",
+                    state = if (hustConn.connected) "已连接 · 同步" else "登录同步",
+                ) { showHustOverlay = true }
             }
             item {
                 SourceCardRow(
@@ -262,18 +263,15 @@ fun ImportScreen() {
             }
         }
 
-        if (showHustInfo) {
-            PaperOverlay(onDismiss = { showHustInfo = false }) {
-                LText("HUST 校园卡导入", 18, FontWeight.Bold, serif = true)
-                Gap(8.dp)
-                LText(
-                    "已预留 ImportSource(EntrySource.HUST) 端口。你可以接入校园统一身份认证/一卡通账单接口，或将校园卡账单导出为 CSV 后实现 HustCardSource 直接挂载到此处，与支付宝/微信共用同一套去重与整批撤销流程。",
-                    13,
-                    color = c.inkSoft,
-                )
-                Gap(14.dp)
-                Stamp("知道了") { showHustInfo = false }
-            }
+        if (showHustOverlay) {
+            HustImportOverlay(
+                onDismiss = { showHustOverlay = false },
+                onLoadedEntries = { list ->
+                    showHustOverlay = false
+                    statusMsg = null
+                    preview = ImportPreview("HUST 校园卡", list)
+                },
+            )
         }
 
         if (showNotifyInfo) {
