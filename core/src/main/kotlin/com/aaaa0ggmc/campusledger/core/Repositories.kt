@@ -28,6 +28,8 @@ interface MetaRepository {
     fun observeCategories(): Flow<List<Category>>
     fun observeAccounts(): Flow<List<Account>>
     suspend fun ensureDefaults()               // 首次启动：默认账本/分类/账户
+    suspend fun addLedger(name: String, baseCurrency: String): Long
+    suspend fun addAccount(name: String, currency: String): Long
 }
 
 interface SubscriptionRepository {
@@ -38,11 +40,13 @@ interface SubscriptionRepository {
     suspend fun materializeDue(todayEpochDay: Long): Int
 }
 
-/** 汇率：先查缓存，过期/缺失时走已配置的接口；失败回落到缓存或手动覆盖。 */
+/** 汇率：先查缓存，过期/缺失时走已配置的接口；失败回落到缓存、手动覆盖或内置兜底。 */
 interface RateRepository {
     suspend fun rate(from: String, to: String): Double?
     suspend fun refresh(): Result<Int>
     suspend fun setManualOverride(from: String, to: String, rate: Double?)
     suspend fun currentSourceUrl(): String?
     suspend fun setSourceUrl(url: String?)
+    suspend fun currentRatesPath(): String
+    suspend fun setRatesPath(path: String)
 }

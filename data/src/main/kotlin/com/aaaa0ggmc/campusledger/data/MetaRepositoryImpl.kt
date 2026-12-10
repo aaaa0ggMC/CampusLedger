@@ -35,6 +35,12 @@ class MetaRepositoryImpl(
         }
     }
 
+    override suspend fun addLedger(name: String, baseCurrency: String): Long =
+        db.ledgers().insert(LedgerEntity(name = name.trim(), baseCurrency = baseCurrency.uppercase()))
+
+    override suspend fun addAccount(name: String, currency: String): Long =
+        db.accounts().insert(AccountEntity(name = name.trim(), currency = currency.uppercase()))
+
     companion object {
         val DEFAULT_CATEGORIES: List<Triple<String, String, EntryKind>> = listOf(
             Triple("餐饮", "🍜", EntryKind.EXPENSE),
@@ -46,6 +52,10 @@ class MetaRepositoryImpl(
             Triple("医疗", "💊", EntryKind.EXPENSE),
             Triple("订阅", "🔁", EntryKind.EXPENSE),
             Triple("其他", "✳️", EntryKind.EXPENSE),
+            Triple("生活费", "💰", EntryKind.INCOME),
+            Triple("奖助", "🎓", EntryKind.INCOME),
+            Triple("兼职", "💼", EntryKind.INCOME),
+            Triple("其他收入", "✨", EntryKind.INCOME),
         )
         val DEFAULT_ACCOUNTS = listOf("现金", "校园卡", "微信", "支付宝")
     }

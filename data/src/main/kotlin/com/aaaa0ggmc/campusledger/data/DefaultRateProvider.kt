@@ -1,57 +1,64 @@
 package com.aaaa0ggmc.campusledger.data
 
 import com.aaaa0ggmc.campusledger.core.RateProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 可配置汇率源。url 为空时返回 Failure，不预设服务商。
+ * 可配置汇率源。
+ * [RateSourceConfig.url] 支持 `{base}` 占位符，或通过 [baseParam] 作为 query 参数附上。
  * [RateSourceConfig.ratesPath] 用点号下钻 JSON 对象，例如 "rates"。
- * [RateSourceConfig.baseParam] 非空时把基准币种作为 query 参数附上。
  */
 data class RateSourceConfig(
     val url: String,
-    val ratesPath: String,
+    val ratesPath: String = "rates",
     val baseParam: String? = null,
 )
 
 class DefaultRateProvider(
-    private val config: RateSourceConfig,
+    private val configSupplier: suspend () -> RateSourceConfig,
 ) : RateProvider {
-    override suspend fun fetch(base: String): Result<Map<String, Double>> {
-        if (config.url.isBlank()) {
-            return Result.failure(IllegalStateException("rate source url is empty"))
+    constructor(config: RateSourceConfig) : this({ config })
+
+    override suspend fun fetch(base: String): Result<Map<String, Double>> = withContext(Dispatchers.IO) {
+        val cfg = configSupplier()
+        if (cfg.url.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("rate source url is empty"))
         }
-        return runCatching {
-            val target = buildUrl(base)
+        runCatching {
+            val target = buildUrl(cfg, base.uppercase())
             val conn = (URL(target).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "CampusLedger/0.1")
             }
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) error("rate source HTTP $code")
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                parseRates(body)
+                parseRates(body, cfg.ratesPath)
             } finally {
                 conn.disconnect()
             }
         }
     }
 
-    private fun buildUrl(base: String): String {
-        val param = config.baseParam
-        if (param.isNullOrBlank()) return config.url
-        val sep = if ('?' in config.url) '&' else '?'
-        return config.url + sep + param + "=" + base
+    private fun buildUrl(cfg: RateSourceConfig, base: String): String {
+        if ("{base}" in cfg.url) return cfg.url.replace("{base}", base)
+        val param = cfg.baseParam
+        if (param.isNullOrBlank()) return cfg.url
+        val sep = if ('?' in cfg.url) '&' else '?'
+        return cfg.url + sep + param + "=" + base
     }
 
-    private fun parseRates(body: String): Map<String, Double> {
+    private fun parseRates(body: String, ratesPath: String): Map<String, Double> {
         var node: Any = JSONObject(body)
-        for (part in config.ratesPath.split('.').filter { it.isNotEmpty() }) {
+        for (part in ratesPath.split('.').filter { it.isNotEmpty() }) {
             node = (node as JSONObject).get(part)
         }
         val obj = node as JSONObject
@@ -65,8 +72,14 @@ class DefaultRateProvider(
                 is String -> value.toDoubleOrNull() ?: continue
                 else -> continue
             }
-            out[key.uppercase()] = number
+            if (number > 0.0) out[key.uppercase()] = number
         }
         return out
+    }
+
+    companion object {
+        /** 默认免费免 Key 接口：ExchangeRate-API Open Access (每日更新，返回 {"rates":{...}}) */
+        const val DEFAULT_URL = "https://open.er-api.com/v6/latest/{base}"
+        const val DEFAULT_RATES_PATH = "rates"
     }
 }

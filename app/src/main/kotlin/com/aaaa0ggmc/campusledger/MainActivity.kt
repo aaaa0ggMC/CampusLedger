@@ -9,6 +9,7 @@ import com.aaaa0ggmc.campusledger.ui.App
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppGraph.init(applicationContext)
         enableEdgeToEdge()
         setContent { App() }
     }
