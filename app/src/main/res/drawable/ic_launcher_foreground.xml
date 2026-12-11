@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 后层半透明磨砂账页 -->
+    <path
+        android:fillColor="#40FFFFFF"
+        android:pathData="M42,40 L70,40 A7,7 0 0,1 77,47 L77,73 A7,7 0 0,1 70,80 L42,80 A7,7 0 0,1 35,73 L35,47 A7,7 0 0,1 42,40 Z" />
+
+    <!-- 前层主账页圆角轮廓 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M37,32 L65,32 A7,7 0 0,1 72,39 L72,66 A7,7 0 0,1 65,73 L37,73 A7,7 0 0,1 30,66 L30,39 A7,7 0 0,1 37,32 Z" />
+
+    <!-- 右上角极简书签 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M53,32 L62,32 L62,48 L57.5,43.8 L53,48 Z" />
+
+    <!-- 两条极简账目线条 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.8"
+        android:strokeLineCap="round"
+        android:pathData="M39,54 L61,54" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D9FFFFFF"
+        android:strokeWidth="3.8"
+        android:strokeLineCap="round"
+        android:pathData="M39,63 L53,63" />
+</vector>

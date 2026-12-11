@@ -6,10 +6,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -146,7 +148,14 @@ fun HustImportOverlay(
 
                 mfaChallenge != null -> {
                     val mfa = mfaChallenge!!
-                    Box(Modifier.fillMaxWidth().background(c.paperDeep).padding(12.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(c.glassSurfaceSoft)
+                            .border(1.dp, c.vermilion.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                    ) {
                         Column {
                             LText("需要双因子认证（2FA）", 14, FontWeight.Bold, c.vermilion, serif = true)
                             Gap(4.dp)
@@ -215,9 +224,10 @@ fun HustImportOverlay(
                         Box(
                             Modifier
                                 .width(120.dp)
-                                .height(44.dp)
-                                .border(1.dp, c.rule)
-                                .background(c.paperDeep)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, c.glassBorderTop.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .background(c.glassSurfaceSoft)
                                 .pressable {
                                     if (!busy) {
                                         scope.launch {

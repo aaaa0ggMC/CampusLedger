@@ -4,14 +4,20 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,9 +45,9 @@ private data class LastBatch(
     val maxMillis: Long,
 )
 
-/** 入：导入中心。统一流程：选来源 → 预览解析结果 → 确认入账（自动去重）→ 可整批撤销。 */
+/** 账单导入：清爽极简列表，详细原理与去重规则收录于「使用指南」。 */
 @Composable
-fun ImportScreen() {
+fun ImportScreen(onBack: () -> Unit = {}) {
     val c = LT.c
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -62,19 +68,19 @@ fun ImportScreen() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val src = pendingSource ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
-        statusMsg = "正在解析 ${src.first} 账单…"
+        statusMsg = "正在解析 ${src.first}…"
         scope.launch {
             val bytes = withContext(Dispatchers.IO) {
                 runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
             }
             if (bytes == null) {
-                statusMsg = "无法读取所选文件"
+                statusMsg = "无法读取文件"
                 return@launch
             }
             val parsed = withContext(Dispatchers.Default) { src.second.load(bytes) }
             parsed.onSuccess { list ->
                 if (list.isEmpty()) {
-                    statusMsg = "${src.first}：未解析到有效收支记录"
+                    statusMsg = "${src.first}：未解析到有效记录"
                 } else {
                     statusMsg = null
                     preview = ImportPreview(src.first, list)
@@ -131,7 +137,7 @@ fun ImportScreen() {
             }
             preview = null
             lastBatch = if (inserted > 0) LastBatch(p.sourceName, inserted, skipped, insertedKeys, minT, maxT + 1) else null
-            statusMsg = "${p.sourceName}：成功导入 $inserted 笔，跳过重复 $skipped 笔"
+            statusMsg = "${p.sourceName}：导入 $inserted 笔，跳过重复 $skipped 笔"
         }
     }
 
@@ -144,27 +150,42 @@ fun ImportScreen() {
                 undone++
             }
             lastBatch = null
-            statusMsg = "已撤销本批导入（$undone 笔已移出流水）"
+            statusMsg = "已撤销 $undone 笔"
         }
     }
 
-    Box(Modifier.fillMaxSize().background(c.paper)) {
-        LazyColumn(Modifier.fillMaxSize().statusBarsPadding()) {
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 36.dp),
+        ) {
             item {
-                ScreenTitle("导入", subtitle = "目标账本：${currentLedger?.name ?: "校园"} ($baseCur)")
+                ScreenTitle(
+                    title = "账单导入",
+                    subtitle = "${currentLedger?.name ?: "校园"} · $baseCur",
+                    leading = { GlassCircleButton(AppIcon.BACK, onClick = onBack) },
+                )
             }
 
-            if (statusMsg != null || lastBatch != null) {
-                item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
-                            .background(c.paperDeep).padding(14.dp),
+            item {
+                AnimatedVisibility(
+                    visible = statusMsg != null || lastBatch != null,
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                ) {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        corner = 22.dp,
+                        strong = true,
+                        contentPadding = PaddingValues(18.dp),
                     ) {
-                        statusMsg?.let { LText(it, 13, color = c.ink) }
+                        statusMsg?.let { LText(it, 14, FontWeight.Medium, color = c.ink) }
                         lastBatch?.let { b ->
-                            Gap(8.dp)
+                            Gap(10.dp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                LText("可撤销本次 ${b.sourceName} 导入", 12, color = c.inkSoft, modifier = Modifier.weight(1f))
+                                LText("${b.sourceName} 本批导入", 13, color = c.inkSoft, modifier = Modifier.weight(1f))
                                 Stamp("整批撤销", filled = false) { undoBatch(b) }
                             }
                         }
@@ -174,10 +195,11 @@ fun ImportScreen() {
 
             item {
                 SourceCardRow(
-                    glyph = "支",
+                    icon = AppIcon.FILE_CSV,
+                    tint = Color(0xFF1677FF),
                     name = "支付宝账单",
-                    desc = "导入支付宝 CSV（自动识别 UTF-8 / GBK，订单号去重）",
-                    state = "选择 CSV",
+                    meta = "CSV",
+                    state = "选择文件",
                 ) {
                     pendingSource = "支付宝" to AppGraph.alipaySource
                     picker.launch(arrayOf("text/*", "text/csv", "application/octet-stream", "*/*"))
@@ -185,10 +207,11 @@ fun ImportScreen() {
             }
             item {
                 SourceCardRow(
-                    glyph = "微",
+                    icon = AppIcon.FILE_SHEET,
+                    tint = Color(0xFF07C160),
                     name = "微信账单",
-                    desc = "导入微信支付 xlsx（纯本地解析，跳过中性交易）",
-                    state = "选择 xlsx",
+                    meta = "XLSX",
+                    state = "选择文件",
                 ) {
                     pendingSource = "微信" to AppGraph.wechatSource
                     picker.launch(
@@ -202,39 +225,40 @@ fun ImportScreen() {
             }
             item {
                 SourceCardRow(
-                    glyph = "华",
-                    name = "HUST 校园",
-                    desc = "CAS 登录拉取校园卡流水，支持 2FA 与 SafeStorage 保存会话",
-                    state = if (hustConn.connected) "已连接 · 同步" else "登录同步",
+                    icon = AppIcon.SCHOOL,
+                    tint = c.vermilion,
+                    name = "HUST 校园卡",
+                    meta = if (hustConn.connected) "已连接" else "CAS 登录",
+                    state = if (hustConn.connected) "同步" else "登录",
                 ) { showHustOverlay = true }
             }
             item {
                 SourceCardRow(
-                    glyph = "听",
-                    name = "通知 / 无障碍读取",
-                    desc = "作为一个导入来源：捕获支付通知进入待确认队列（默认关闭）",
-                    state = "权限引导",
+                    icon = AppIcon.BELL,
+                    tint = c.gold,
+                    name = "通知读取",
+                    meta = "默认关闭",
+                    state = "权限",
                 ) { showNotifyInfo = true }
             }
-            item { Gap(24.dp) }
         }
 
-        // 解析预览弹窗
         preview?.let { p ->
             PaperOverlay(onDismiss = { preview = null }) {
-                LText("${p.sourceName} · 预览导入", 18, FontWeight.Bold, serif = true)
-                LText("共解析 ${p.items.size} 笔有效收支（入账时自动按订单号/哈希去重）", 12, color = c.inkSoft)
-                Gap(10.dp)
+                LText("${p.sourceName} · 预览", 19, FontWeight.Bold)
+                Gap(3.dp)
+                LText("共 ${p.items.size} 笔（自动去重）", 13, color = c.inkSoft)
+                Gap(12.dp)
                 Rule()
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                     items(p.items.take(30)) { item ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                LText(item.merchant.ifEmpty { item.categoryHint ?: "未命名" }, 14, serif = true, maxLines = 1)
+                                LText(item.merchant.ifEmpty { item.categoryHint ?: "未命名" }, 15, FontWeight.Medium, maxLines = 1)
                                 LText(
                                     listOfNotNull(fmtDateTime(item.epochMillis), item.categoryHint, item.note.ifEmpty { null })
                                         .joinToString(" · "),
-                                    11,
+                                    12,
                                     color = c.inkSoft,
                                     maxLines = 1,
                                 )
@@ -242,7 +266,7 @@ fun ImportScreen() {
                             val sign = if (item.kind == EntryKind.INCOME) "+" else "-"
                             LText(
                                 sign + fmt(item.amount),
-                                14,
+                                15,
                                 FontWeight.Bold,
                                 if (item.kind == EntryKind.INCOME) c.income else c.ink,
                                 mono = true,
@@ -252,9 +276,9 @@ fun ImportScreen() {
                     }
                 }
                 if (p.items.size > 30) {
-                    LText("… 其余 ${p.items.size - 30} 笔将在确认后一并导入", 11, color = c.inkSoft, modifier = Modifier.padding(top = 6.dp))
+                    LText("其余 ${p.items.size - 30} 笔将一并导入", 12, color = c.inkSoft, modifier = Modifier.padding(top = 6.dp))
                 }
-                Gap(14.dp)
+                Gap(16.dp)
                 Row {
                     Stamp("取消", filled = false) { preview = null }
                     Spacer(Modifier.weight(1f))
@@ -276,13 +300,7 @@ fun ImportScreen() {
 
         if (showNotifyInfo) {
             PaperOverlay(onDismiss = { showNotifyInfo = false }) {
-                LText("通知 / 无障碍来源（默认关闭）", 18, FontWeight.Bold, serif = true)
-                Gap(8.dp)
-                LText(
-                    "自动记账在架构上作为独立 ImportSource(EntrySource.NOTIFICATION) 存在，捕获的支付通知会进入 PENDING 待确认队列，由你确认后才计入正式账本。可在下方跳转系统设置检查权限状态。",
-                    13,
-                    color = c.inkSoft,
-                )
+                LText("系统权限", 19, FontWeight.Bold)
                 Gap(14.dp)
                 Row {
                     Stamp("通知使用权", filled = false) {
@@ -299,27 +317,41 @@ fun ImportScreen() {
 }
 
 @Composable
-private fun SourceCardRow(glyph: String, name: String, desc: String, state: String, onClick: () -> Unit) {
+private fun SourceCardRow(
+    icon: AppIcon,
+    tint: Color,
+    name: String,
+    meta: String,
+    state: String,
+    onClick: () -> Unit,
+) {
     val c = LT.c
-    Row(
-        Modifier
+    GlassCard(
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .border(1.dp, c.rule)
-            .pressable(onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .pressable(onClick),
+        corner = 24.dp,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
     ) {
-        Box(Modifier.size(44.dp).border(1.5.dp, c.vermilion), contentAlignment = Alignment.Center) {
-            LText(glyph, 22, FontWeight.Bold, c.vermilion, serif = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlassIconBadge(icon = icon, tint = tint, size = 52.dp, iconSize = 28.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                LText(name, 17, FontWeight.Bold)
+                Gap(3.dp)
+                LText(meta, 13, color = c.inkSoft)
+            }
+            val pillShape = RoundedCornerShape(50)
+            Box(
+                Modifier
+                    .clip(pillShape)
+                    .background(tint.copy(alpha = 0.14f), pillShape)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                LText(state, 13, FontWeight.SemiBold, tint)
+            }
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            LText(name, 17, FontWeight.Bold, serif = true)
-            LText(desc, 12, color = c.inkSoft)
-        }
-        Spacer(Modifier.width(8.dp))
-        LText(state, 12, color = c.vermilion, weight = FontWeight.Bold)
     }
 }
 

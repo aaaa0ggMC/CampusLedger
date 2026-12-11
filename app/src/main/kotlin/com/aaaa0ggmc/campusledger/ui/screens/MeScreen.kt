@@ -1,348 +1,323 @@
 package com.aaaa0ggmc.campusledger.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.aaaa0ggmc.campusledger.AppGraph
 import com.aaaa0ggmc.campusledger.ThemeMode
-import com.aaaa0ggmc.campusledger.core.*
-import com.aaaa0ggmc.campusledger.ui.*
 import com.aaaa0ggmc.campusledger.ui.components.*
 import com.aaaa0ggmc.campusledger.ui.theme.LT
 import kotlinx.coroutines.launch
-import java.time.LocalDate
-import java.time.ZoneId
 
-private fun periodLabel(p: Period, n: Int) = when (p) {
-    Period.WEEKLY -> "每${if (n > 1) n else ""}周"
-    Period.MONTHLY -> "每${if (n > 1) n else ""}月"
-    Period.QUARTERLY -> "每${if (n > 1) n else ""}季"
-    Period.YEARLY -> "每${if (n > 1) n else ""}年"
-}
-
+/** 我的：极简单屏总览，所有设置项统一以全屏二级卷轴页打开。 */
 @Composable
-fun MeScreen() {
+fun MeScreen(
+    onOpenImport: () -> Unit,
+    onOpenLedgers: () -> Unit,
+    onOpenRates: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onOpenAgent: () -> Unit,
+    onOpenManual: () -> Unit,
+) {
     val c = LT.c
-    val scope = rememberCoroutineScope()
     val ledgerId by AppGraph.activeLedgerId.collectAsState()
     val ledgers by AppGraph.meta.observeLedgers().collectAsState(emptyList())
     val accounts by AppGraph.meta.observeAccounts().collectAsState(emptyList())
-    val cats by AppGraph.meta.observeCategories().collectAsState(emptyList())
-    val subs by remember(ledgerId) { AppGraph.subscriptions.observe(ledgerId) }.collectAsState(emptyList())
     val grants by AppGraph.grantsFlow.collectAsState()
+    val aiConfig by AppGraph.aiConfig.collectAsState()
     val themeMode by AppGraph.themeMode.collectAsState()
-    val materialized by AppGraph.materializedCount.collectAsState()
+    val hustConn by AppGraph.hust.state.collectAsState()
 
     val currentLedger = ledgers.firstOrNull { it.id == ledgerId } ?: ledgers.firstOrNull()
     val baseCur = currentLedger?.baseCurrency ?: "CNY"
 
-    var showSubEditor by remember { mutableStateOf<Subscription?>(null) }
-    var creatingSub by remember { mutableStateOf(false) }
-    var showLedgers by remember { mutableStateOf(false) }
-    var showRates by remember { mutableStateOf(false) }
-    var showAgent by remember { mutableStateOf(false) }
-    var subNotice by remember { mutableStateOf<String?>(null) }
+    LazyColumn(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(bottom = 112.dp),
+    ) {
+        item { ScreenTitle("我的") }
 
-    Box(Modifier.fillMaxSize().background(c.paper)) {
-        LazyColumn(Modifier.fillMaxSize().statusBarsPadding()) {
-            item { ScreenTitle("我的") }
-
-            // 周期订阅管理区块
-            item {
-                Row(Modifier.fillMaxWidth().padding(20.dp, 12.dp, 20.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 品牌与当前账本头卡
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                corner = 26.dp,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BrandLogo(size = 58.dp, corner = 18.dp)
+                    Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        LText("周期订阅", 18, FontWeight.Bold, serif = true)
-                        val hint = if (materialized > 0) "启动已自动补记 $materialized 笔" else "共 ${subs.size} 项"
-                        LText(hint, 12, color = c.inkSoft)
+                        LText("CampusLedger", 21, FontWeight.Bold)
+                        Gap(3.dp)
+                        LText("${currentLedger?.name ?: "校园"} · $baseCur", 14, color = c.inkSoft)
                     }
-                    Tag("补记到期", false) {
-                        scope.launch {
-                            val today = LocalDate.now(ZoneId.systemDefault()).toEpochDay()
-                            val n = AppGraph.subscriptions.materializeDue(today)
-                            subNotice = if (n > 0) "已补记 $n 笔到期订阅" else "当前没有到期未记的订阅"
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Tag("＋ 新增", true) { creatingSub = true }
-                }
-                subNotice?.let {
-                    LText(it, 12, color = c.income, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-                }
-            }
-
-            if (subs.isEmpty()) {
-                item {
-                    LText(
-                        "暂无周期订阅（如云盘、音乐、AI 会员），点右上角「＋ 新增」添加。",
-                        13,
-                        color = c.inkSoft,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    )
-                }
-            } else {
-                items(subs, key = { it.id }) { s ->
-                    Row(
-                        Modifier.fillMaxWidth().pressable { showSubEditor = s }.padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    val pillShape = RoundedCornerShape(50)
+                    Box(
+                        Modifier
+                            .pressable(onOpenLedgers)
+                            .clip(pillShape)
+                            .background(c.vermilionSoft, pillShape)
+                            .border(1.dp, c.vermilion.copy(alpha = 0.28f), pillShape)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            LText(
-                                text = s.name + if (!s.active) "（已暂停）" else "",
-                                size = 16,
-                                color = if (s.active) c.ink else c.inkSoft,
-                                serif = true,
-                            )
-                            LText("${periodLabel(s.period, s.everyN)} · 下次 ${fmtEpochDay(s.nextDueEpochDay)}", 12, color = c.inkSoft)
-                        }
-                        LText(fmt(s.amount), 16, FontWeight.Bold, if (s.active) c.ink else c.inkSoft, mono = true)
+                        LText("切换", 13, FontWeight.SemiBold, c.vermilion)
                     }
                 }
             }
-
-            item { Rule(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
-
-            item {
-                SectionHead("账本与账户", "${currentLedger?.name ?: "校园"} · $baseCur · ${accounts.size} 账户") {
-                    showLedgers = true
-                }
-            }
-            item {
-                SectionHead("币种与汇率", "默认免费源 · 可自配接口") {
-                    showRates = true
-                }
-            }
-            item {
-                val activeGrants = grants.count { !it.revoked }
-                SectionHead("Agent 与隐私", "$activeGrants 个已授权 · 审计日志") {
-                    showAgent = true
-                }
-            }
-            item {
-                val nextTheme = when (themeMode) {
-                    ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                    ThemeMode.LIGHT -> ThemeMode.DARK
-                    ThemeMode.DARK -> ThemeMode.SYSTEM
-                }
-                val label = when (themeMode) {
-                    ThemeMode.SYSTEM -> "跟随系统"
-                    ThemeMode.LIGHT -> "浅色账本纸"
-                    ThemeMode.DARK -> "夜间墨纸"
-                }
-                SectionHead("外观", label) { AppGraph.setThemeMode(nextTheme) }
-            }
-            item { Gap(24.dp) }
+            Gap(14.dp)
         }
 
-        if (creatingSub || showSubEditor != null) {
-            SubscriptionEditorOverlay(
-                initial = showSubEditor,
-                ledgerId = currentLedger?.id ?: ledgerId,
-                defaultCurrency = baseCur,
-                cats = cats,
-                onDismiss = {
-                    creatingSub = false
-                    showSubEditor = null
-                },
-                onSave = { sub ->
-                    scope.launch {
-                        AppGraph.subscriptions.upsert(sub)
-                        creatingSub = false
-                        showSubEditor = null
-                    }
-                },
-                onDelete = { id ->
-                    scope.launch {
-                        AppGraph.subscriptions.delete(id)
-                        creatingSub = false
-                        showSubEditor = null
-                    }
-                },
-            )
-        }
-
-        if (showLedgers) {
-            LedgersOverlay(
-                ledgers = ledgers,
-                accounts = accounts,
-                activeLedgerId = ledgerId,
-                onDismiss = { showLedgers = false },
-            )
-        }
-
-        if (showRates) {
-            RatesOverlay(baseCurrency = baseCur, onDismiss = { showRates = false })
-        }
-
-        if (showAgent) {
-            AgentPrivacyOverlay(onDismiss = { showAgent = false })
-        }
-    }
-}
-
-@Composable
-private fun SectionHead(title: String, hint: String, onClick: () -> Unit) {
-    val c = LT.c
-    Column(Modifier.fillMaxWidth().pressable(onClick)) {
-        Row(Modifier.padding(20.dp, 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            LText(title, 18, FontWeight.Bold, serif = true, modifier = Modifier.weight(1f))
-            LText(hint, 12, color = c.inkSoft)
-        }
-        Rule(Modifier.padding(horizontal = 20.dp))
-    }
-}
-
-@Composable
-private fun SubscriptionEditorOverlay(
-    initial: Subscription?,
-    ledgerId: Long,
-    defaultCurrency: String,
-    cats: List<Category>,
-    onDismiss: () -> Unit,
-    onSave: (Subscription) -> Unit,
-    onDelete: (Long) -> Unit,
-) {
-    val c = LT.c
-    val today = remember { LocalDate.now(ZoneId.systemDefault()).toEpochDay() }
-    val defaultCatId = cats.firstOrNull { it.name == "订阅" }?.id
-        ?: cats.firstOrNull { it.kind == EntryKind.EXPENSE }?.id ?: 1L
-
-    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
-    var amountStr by remember(initial) {
-        mutableStateOf(initial?.let { fmtMinor(it.amount.minor, it.amount.currency) } ?: "")
-    }
-    var currency by remember(initial) { mutableStateOf(initial?.amount?.currency ?: defaultCurrency) }
-    var period by remember(initial) { mutableStateOf(initial?.period ?: Period.MONTHLY) }
-    var active by remember(initial) { mutableStateOf(initial?.active ?: true) }
-
-    PaperOverlay(onDismiss) {
-        LText(if (initial == null) "新增周期订阅" else "编辑周期订阅", 18, FontWeight.Bold, serif = true)
-        Gap(10.dp)
-        LInput(name, { name = it }, "名称（如 云盘会员、Gemini）")
-        Gap(8.dp)
-        LInput(amountStr, { amountStr = it }, "金额", mono = true, keyboardType = KeyboardType.Decimal)
-        Gap(8.dp)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            AppGraph.supportedCurrencies.forEach { cur ->
-                Tag(cur, currency == cur) { currency = cur }
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Gap(8.dp)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            listOf(
-                Period.WEEKLY to "每周",
-                Period.MONTHLY to "每月",
-                Period.QUARTERLY to "每季",
-                Period.YEARLY to "每年",
-            ).forEach { (p, label) ->
-                Tag(label, period == p) { period = p }
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        if (initial != null) {
-            Gap(8.dp)
-            Tag(if (active) "状态：启用中（点此暂停）" else "状态：已暂停（点此启用）", active) { active = !active }
-        }
-        Gap(16.dp)
-        Row {
-            if (initial != null) {
-                Stamp("删除", filled = false) { onDelete(initial.id) }
-            } else {
-                Stamp("取消", filled = false, onClick = onDismiss)
-            }
-            Spacer(Modifier.weight(1f))
-            Stamp("保存") {
-                val minor = parseMinor(amountStr, currency)
-                if (name.isNotBlank() && minor > 0) {
-                    onSave(
-                        Subscription(
-                            id = initial?.id ?: 0L,
-                            ledgerId = initial?.ledgerId ?: ledgerId,
-                            name = name.trim(),
-                            amount = Money(minor, currency),
-                            categoryId = initial?.categoryId ?: defaultCatId,
-                            accountId = initial?.accountId,
-                            period = period,
-                            everyN = initial?.everyN ?: 1,
-                            nextDueEpochDay = initial?.nextDueEpochDay ?: today,
-                            active = active,
-                        ),
+        // 账单导入
+        item {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .pressable(onOpenImport),
+                corner = 24.dp,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlassIconBadge(
+                        icon = AppIcon.IMPORT,
+                        tint = c.vermilion,
+                        size = 48.dp,
+                        iconSize = 26.dp,
                     )
+                    Spacer(Modifier.width(14.dp))
+                    LText("账单导入", 17, FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (hustConn.connected) {
+                        val badgeShape = RoundedCornerShape(50)
+                        Box(
+                            Modifier
+                                .clip(badgeShape)
+                                .background(c.incomeSoft, badgeShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            LText("已连 HUST", 12, FontWeight.SemiBold, c.income)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    VectorIcon(AppIcon.CHEVRON_RIGHT, tint = c.inkSoft, size = 19.dp)
                 }
+            }
+            Gap(14.dp)
+        }
+
+        // 简洁设置列表
+        item {
+            val activeGrants = grants.count { !it.revoked }
+            val nextTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                ThemeMode.LIGHT -> ThemeMode.DARK
+                ThemeMode.DARK -> ThemeMode.SYSTEM
+            }
+            val themeLabel = when (themeMode) {
+                ThemeMode.SYSTEM -> "跟随系统"
+                ThemeMode.LIGHT -> "浅色"
+                ThemeMode.DARK -> "深色"
+            }
+
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                corner = 26.dp,
+                contentPadding = PaddingValues(vertical = 8.dp),
+            ) {
+                SettingsRow(
+                    icon = AppIcon.WALLET,
+                    tint = c.gold,
+                    title = "账本与账户",
+                    hint = "${accounts.size} 账户",
+                    onClick = onOpenLedgers,
+                )
+                Rule(Modifier.padding(horizontal = 18.dp))
+                SettingsRow(
+                    icon = AppIcon.GLOBE,
+                    tint = Color(0xFF3B8CE2),
+                    title = "币种与汇率",
+                    hint = baseCur,
+                    onClick = onOpenRates,
+                )
+                Rule(Modifier.padding(horizontal = 18.dp))
+                SettingsRow(
+                    icon = AppIcon.CAT_SPARKLE,
+                    tint = Color(0xFF9152E8),
+                    title = "AI 助手",
+                    hint = aiConfig.model.ifBlank { aiConfig.provider.label },
+                    onClick = onOpenAiSettings,
+                )
+                Rule(Modifier.padding(horizontal = 18.dp))
+                SettingsRow(
+                    icon = AppIcon.SHIELD,
+                    tint = c.income,
+                    title = "Agent 隐私",
+                    hint = "$activeGrants 已授权",
+                    onClick = onOpenAgent,
+                )
+                Rule(Modifier.padding(horizontal = 18.dp))
+                SettingsRow(
+                    icon = AppIcon.PALETTE,
+                    tint = c.vermilion,
+                    title = "外观",
+                    hint = themeLabel,
+                ) { AppGraph.setThemeMode(nextTheme) }
+                Rule(Modifier.padding(horizontal = 18.dp))
+                SettingsRow(
+                    icon = AppIcon.CAT_STUDY,
+                    tint = Color(0xFF5465D6),
+                    title = "使用指南",
+                    hint = "Manual",
+                    onClick = onOpenManual,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun LedgersOverlay(
-    ledgers: List<Ledger>,
-    accounts: List<Account>,
-    activeLedgerId: Long,
-    onDismiss: () -> Unit,
+private fun SettingsRow(
+    icon: AppIcon,
+    tint: Color,
+    title: String,
+    hint: String,
+    onClick: () -> Unit,
 ) {
     val c = LT.c
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassIconBadge(icon = icon, tint = tint, size = 44.dp, iconSize = 24.dp)
+        Spacer(Modifier.width(14.dp))
+        LText(title, 16, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        LText(hint, 13, color = c.inkSoft)
+        Spacer(Modifier.width(8.dp))
+        VectorIcon(AppIcon.CHEVRON_RIGHT, tint = c.inkSoft.copy(alpha = 0.7f), size = 18.dp)
+    }
+}
+
+/** 独立全屏二级页：账本与账户管理。 */
+@Composable
+fun LedgersScreen(onBack: () -> Unit) {
+    val c = LT.c
+    val toast = LocalToast.current
     val scope = rememberCoroutineScope()
+    val activeLedgerId by AppGraph.activeLedgerId.collectAsState()
+    val ledgers by AppGraph.meta.observeLedgers().collectAsState(emptyList())
+    val accounts by AppGraph.meta.observeAccounts().collectAsState(emptyList())
+
     var newLedgerName by remember { mutableStateOf("") }
     var newLedgerCur by remember { mutableStateOf("CNY") }
     var newAccountName by remember { mutableStateOf("") }
 
-    PaperOverlay(onDismiss) {
-        LText("账本（点选切换）", 16, FontWeight.Bold, serif = true)
-        Gap(8.dp)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            ledgers.forEach { l ->
-                Tag("${l.name} · ${l.baseCurrency}", l.id == activeLedgerId) { AppGraph.selectLedger(l.id) }
-                Spacer(Modifier.width(6.dp))
-            }
+    LazyColumn(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(bottom = 36.dp),
+    ) {
+        item {
+            ScreenTitle(
+                title = "账本与账户",
+                subtitle = "${ledgers.size} 账本 · ${accounts.size} 账户",
+                leading = { GlassCircleButton(AppIcon.BACK, onClick = onBack) },
+            )
         }
-        Gap(10.dp)
-        LInput(newLedgerName, { newLedgerName = it }, "新建账本名（如 旅行、个人）")
-        Gap(6.dp)
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            AppGraph.supportedCurrencies.take(5).forEach { cur ->
-                Tag(cur, newLedgerCur == cur) { newLedgerCur = cur }
-                Spacer(Modifier.width(6.dp))
+
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                corner = 26.dp,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                LText("切换账本", 18, FontWeight.Bold)
+                Gap(12.dp)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    ledgers.forEach { l ->
+                        Tag("${l.name} · ${l.baseCurrency}", l.id == activeLedgerId) {
+                            AppGraph.selectLedger(l.id)
+                            toast.show("已切换至「${l.name}」")
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+                Gap(16.dp)
+                Rule()
+                Gap(16.dp)
+                LText("新建账本", 16, FontWeight.Bold)
+                Gap(10.dp)
+                LInput(newLedgerName, { newLedgerName = it }, "账本名称（如 旅行、个人）")
+                Gap(10.dp)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    AppGraph.supportedCurrencies.forEach { cur ->
+                        Tag(cur, newLedgerCur == cur) { newLedgerCur = cur }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+                Gap(14.dp)
+                Stamp("添加账本", modifier = Modifier.fillMaxWidth()) {
+                    val n = newLedgerName.trim()
+                    if (n.isNotEmpty()) {
+                        scope.launch {
+                            val id = AppGraph.meta.addLedger(n, newLedgerCur)
+                            AppGraph.selectLedger(id)
+                            newLedgerName = ""
+                            toast.show("已新建账本「$n」")
+                        }
+                    }
+                }
             }
-            Stamp("添加账本", filled = false) {
-                val n = newLedgerName.trim()
-                if (n.isNotEmpty()) {
-                    scope.launch {
-                        val id = AppGraph.meta.addLedger(n, newLedgerCur)
-                        AppGraph.selectLedger(id)
-                        newLedgerName = ""
+            Gap(14.dp)
+        }
+
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                corner = 26.dp,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                LText("账户列表", 18, FontWeight.Bold)
+                Gap(12.dp)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    accounts.forEach { acc ->
+                        Tag(acc.name, false) {}
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+                Gap(16.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LInput(newAccountName, { newAccountName = it }, "新增账户名", modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    Stamp("添加") {
+                        val n = newAccountName.trim()
+                        if (n.isNotEmpty()) {
+                            scope.launch {
+                                AppGraph.meta.addAccount(n, "CNY")
+                                newAccountName = ""
+                                toast.show("已添加账户「$n」")
+                            }
+                        }
                     }
                 }
             }
         }
-        Gap(14.dp)
-        Rule()
-        Gap(10.dp)
-        LText("账户：${accounts.joinToString(" / ") { it.name }}", 13, color = c.inkSoft)
-        Gap(6.dp)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LInput(newAccountName, { newAccountName = it }, "新增账户名（如 储蓄卡）", modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(10.dp))
-            Stamp("添加", filled = false) {
-                val n = newAccountName.trim()
-                if (n.isNotEmpty()) {
-                    scope.launch {
-                        AppGraph.meta.addAccount(n, "CNY")
-                        newAccountName = ""
-                    }
-                }
-            }
-        }
-        Gap(14.dp)
-        Stamp("完成", onClick = onDismiss)
     }
 }

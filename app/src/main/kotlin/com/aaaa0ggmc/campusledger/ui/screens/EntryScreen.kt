@@ -1,12 +1,36 @@
 package com.aaaa0ggmc.campusledger.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aaaa0ggmc.campusledger.AppGraph
@@ -16,7 +40,7 @@ import com.aaaa0ggmc.campusledger.ui.components.*
 import com.aaaa0ggmc.campusledger.ui.theme.LT
 import kotlinx.coroutines.launch
 
-/** 记：打开即输入。金额 → 点分类 → 立即入账。备注/商家/账户默认折叠。 */
+/** 记一笔：大号毛玻璃金额卡 + 对称矢量分类网格 + 宽大圆角数字键盘。 */
 @Composable
 fun EntryScreen(onSaved: () -> Unit) {
     val c = LT.c
@@ -38,13 +62,40 @@ fun EntryScreen(onSaved: () -> Unit) {
     var note by remember { mutableStateOf("") }
     var selectedAccountId by remember { mutableStateOf<Long?>(null) }
     var lastSavedId by remember { mutableStateOf<Long?>(null) }
-    var lastSavedText by remember { mutableStateOf<String?>(null) }
+    var lastSavedCat by remember { mutableStateOf<Category?>(null) }
+    var lastSavedAmount by remember { mutableStateOf<String?>(null) }
+
+    val amountSquashX = remember { Animatable(1f) }
+    val amountSquashY = remember { Animatable(1f) }
+    LaunchedEffect(amount) {
+        if (amount.isNotEmpty()) {
+            launch {
+                amountSquashX.snapTo(1.06f)
+                amountSquashX.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 460f))
+            }
+            launch {
+                amountSquashY.snapTo(0.94f)
+                amountSquashY.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 460f))
+            }
+        }
+    }
 
     LaunchedEffect(currency, baseCurrency) {
         liveRate = if (currency == baseCurrency) 1.0 else AppGraph.rates.rate(currency, baseCurrency)
     }
 
     val shownCats = cats.filter { it.kind == kind }
+    val cols = if (shownCats.size == 9) 3 else if (shownCats.size <= 4) 2 else 3
+
+    val amountColor by animateColorAsState(
+        targetValue = when {
+            amount.isEmpty() -> c.inkSoft.copy(alpha = 0.42f)
+            kind == EntryKind.INCOME -> c.income
+            else -> c.ink
+        },
+        animationSpec = tween(220),
+        label = "amountColor",
+    )
 
     fun save(cat: Category) {
         val minor = parseMinor(amount, currency)
@@ -74,7 +125,8 @@ fun EntryScreen(onSaved: () -> Unit) {
                 ),
             )
             lastSavedId = id
-            lastSavedText = "${cat.icon} ${cat.name} ${fmt(Money(minor, currency))}"
+            lastSavedCat = cat
+            lastSavedAmount = "${cat.name} ${fmt(Money(minor, currency))}"
             amount = ""
             merchant = ""
             note = ""
@@ -83,132 +135,273 @@ fun EntryScreen(onSaved: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(c.paper).statusBarsPadding()) {
-        // 顶栏：收支切换 + 账本名 + 详情折叠
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(bottom = 86.dp),
+    ) {
+        // 顶栏：大号收支分段切换 + 账本名 + 备注开关
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Tag("支出", kind == EntryKind.EXPENSE) { kind = EntryKind.EXPENSE }
-            Spacer(Modifier.width(8.dp))
-            Tag("收入", kind == EntryKind.INCOME) { kind = EntryKind.INCOME }
-            Spacer(Modifier.weight(1f))
-            LText(currentLedger?.name ?: "校园", 13, color = c.inkSoft, serif = true)
-            Spacer(Modifier.width(10.dp))
-            Tag(if (showDetails) "收起" else "备注", showDetails) { showDetails = !showDetails }
-        }
-
-        // 金额大字与币种条
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                LText(symbol(currency), 26, color = c.inkSoft, serif = true)
-                Spacer(Modifier.width(6.dp))
-                LText(
-                    text = amount.ifEmpty { "0" },
-                    size = 56,
-                    weight = FontWeight.Bold,
-                    color = if (amount.isEmpty()) c.rule else if (kind == EntryKind.INCOME) c.income else c.ink,
-                    serif = true,
-                    maxLines = 1,
-                )
-            }
-            if (currency != baseCurrency) {
-                val r = liveRate
-                val preview = if (r != null && amount.isNotEmpty()) {
-                    val bMinor = convertMinor(parseMinor(amount, currency), currency, baseCurrency, r)
-                    "≈ ${fmt(Money(bMinor, baseCurrency))}  （汇率 ${"%.4f".format(r)}）"
-                } else if (r != null) {
-                    "当前汇率 1 $currency ≈ ${"%.4f".format(r)} $baseCurrency"
-                } else {
-                    "暂无汇率，请在「我 → 币种与汇率」配置"
-                }
-                LText(preview, 12, color = c.inkSoft, mono = true)
-            }
-            Gap(8.dp)
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                val currencies = (listOf(baseCurrency) + AppGraph.supportedCurrencies).distinct()
-                currencies.forEach { cur ->
-                    Tag(cur, currency == cur) {
-                        currency = cur
-                        if (currencyDigits(cur) == 0 && "." in amount) {
-                            amount = amount.substringBefore('.')
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                }
-            }
-        }
-
-        if (showDetails) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
-                LInput(merchant, { merchant = it }, "商家（如 一食堂、超市）")
-                Gap(4.dp)
-                LInput(note, { note = it }, "备注（可选）")
-                if (accounts.isNotEmpty()) {
-                    Gap(8.dp)
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        Tag("不指定账户", selectedAccountId == null) { selectedAccountId = null }
-                        Spacer(Modifier.width(6.dp))
-                        accounts.forEach { acc ->
-                            Tag(acc.name, selectedAccountId == acc.id) { selectedAccountId = acc.id }
-                            Spacer(Modifier.width(6.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        Gap(6.dp)
-        Rule(Modifier.padding(horizontal = 20.dp))
-
-        // 分类网格：点击即记一笔
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            shownCats.chunked(4).forEach { row ->
-                Row {
-                    row.forEach { cat ->
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .pressable { save(cat) }
-                                .padding(vertical = 7.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            LText(cat.icon, 26)
-                            LText(cat.name, 12, color = c.inkSoft, serif = true)
-                        }
-                    }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
-
-        Spacer(Modifier.weight(1f))
-
-        // 刚记一笔提示 + 快捷撤销
-        val savedMsg = lastSavedText
-        val savedId = lastSavedId
-        if (savedMsg != null && savedId != null) {
+            val segShape = RoundedCornerShape(50)
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                Modifier
+                    .clip(segShape)
+                    .background(c.glassSurface, segShape)
+                    .border(1.dp, Brush.linearGradient(listOf(c.glassBorderTop, c.glassBorderBottom)), segShape)
+                    .padding(4.dp),
+            ) {
+                KindPill("支出", kind == EntryKind.EXPENSE, c.vermilion) { kind = EntryKind.EXPENSE }
+                KindPill("收入", kind == EntryKind.INCOME, c.income) { kind = EntryKind.INCOME }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            val ledgerShape = RoundedCornerShape(50)
+            Box(
+                Modifier
+                    .clip(ledgerShape)
+                    .background(c.glassSurfaceSoft, ledgerShape)
+                    .border(1.dp, c.glassBorderTop.copy(alpha = 0.5f), ledgerShape)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                LText(currentLedger?.name ?: "校园", 13, FontWeight.Medium, c.inkSoft)
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            val noteShape = RoundedCornerShape(50)
+            val noteBg by animateColorAsState(
+                if (showDetails) c.vermilion else c.glassSurface,
+                tween(200),
+                label = "noteBg",
+            )
+            val noteFg by animateColorAsState(
+                if (showDetails) c.onVermilion else c.ink,
+                tween(200),
+                label = "noteFg",
+            )
+            Row(
+                Modifier
+                    .pressable { showDetails = !showDetails }
+                    .clip(noteShape)
+                    .background(noteBg, noteShape)
+                    .border(1.dp, c.glassBorderTop.copy(alpha = 0.6f), noteShape)
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LText("已记 $savedMsg ✓", 13, color = c.income, modifier = Modifier.weight(1f))
+                VectorIcon(AppIcon.NOTE, tint = noteFg, size = 16.dp, strokeWidth = 1.9.dp)
+                Spacer(Modifier.width(5.dp))
+                LText(if (showDetails) "收起" else "备注", 13, FontWeight.Medium, noteFg)
+            }
+        }
+
+        // 上半区支持小屏/展开备注时平滑滚动，底部键盘始终稳固锚定
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // 金额主卡
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                corner = 28.dp,
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp),
+            ) {
+                val amountText = amount.ifEmpty { "0.00" }
+                val amountFontSize = when {
+                    amountText.length <= 6 -> 56
+                    amountText.length <= 8 -> 46
+                    amountText.length <= 10 -> 38
+                    else -> 32
+                }
+                Row(verticalAlignment = Alignment.Bottom) {
+                    AnimatedContent(
+                        targetState = currency,
+                        transitionSpec = {
+                            (slideInVertically(spring(dampingRatio = 0.76f, stiffness = 380f)) { it / 2 } + fadeIn(tween(160)))
+                                .togetherWith(slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(120)))
+                        },
+                        label = "currencySymbol",
+                    ) { cur ->
+                        LText(symbol(cur), 28, FontWeight.SemiBold, color = c.inkSoft)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    LText(
+                        text = amountText,
+                        size = amountFontSize,
+                        weight = FontWeight.Bold,
+                        color = amountColor,
+                        maxLines = 1,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = amountSquashX.value
+                            scaleY = amountSquashY.value
+                        },
+                    )
+                }
+
+                AnimatedVisibility(visible = currency != baseCurrency) {
+                    val r = liveRate
+                    val preview = if (r != null && amount.isNotEmpty()) {
+                        val bMinor = convertMinor(parseMinor(amount, currency), currency, baseCurrency, r)
+                        "≈ ${fmt(Money(bMinor, baseCurrency))} · ${"%.4f".format(r)}"
+                    } else if (r != null) {
+                        "1 $currency ≈ ${"%.4f".format(r)} $baseCurrency"
+                    } else {
+                        "未配置汇率"
+                    }
+                    LText(preview, 13, color = c.inkSoft, mono = true, modifier = Modifier.padding(top = 4.dp))
+                }
+
+                Gap(12.dp)
+                Row(Modifier.consumeHorizontalScroll().horizontalScroll(rememberScrollState())) {
+                    val currencies = (listOf(baseCurrency) + AppGraph.supportedCurrencies).distinct()
+                    currencies.forEach { cur ->
+                        Tag(cur, currency == cur) {
+                            currency = cur
+                            if (currencyDigits(cur) == 0 && "." in amount) {
+                                amount = amount.substringBefore('.')
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showDetails,
+                    enter = expandVertically(tween(240)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+                ) {
+                    Column(Modifier.padding(top = 12.dp)) {
+                        LInput(merchant, { merchant = it }, "商家")
+                        Gap(8.dp)
+                        LInput(note, { note = it }, "备注")
+                        if (accounts.isNotEmpty()) {
+                            Gap(10.dp)
+                            Row(Modifier.consumeHorizontalScroll().horizontalScroll(rememberScrollState())) {
+                                Tag("默认账户", selectedAccountId == null) { selectedAccountId = null }
+                                Spacer(Modifier.width(8.dp))
+                                accounts.forEach { acc ->
+                                    Tag(acc.name, selectedAccountId == acc.id) { selectedAccountId = acc.id }
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Gap(12.dp)
+
+            // 对称矢量分类网格：支出↔收入切换同样具备统一横向卷轴单次回弹动效
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .animateContentSize(spring(dampingRatio = 0.76f, stiffness = 320f)),
+                corner = 26.dp,
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                AnimatedContent(
+                    targetState = kind,
+                    transitionSpec = {
+                        val dir = if (targetState == EntryKind.INCOME) 1 else -1
+                        slideInHorizontally(spring(dampingRatio = 0.76f, stiffness = 320f)) { it * dir }
+                            .togetherWith(slideOutHorizontally(spring(dampingRatio = 0.86f, stiffness = 360f)) { -it * dir })
+                    },
+                    label = "catKindSwitch",
+                ) { targetKind ->
+                    val targetCats = cats.filter { it.kind == targetKind }
+                    val targetCols = if (targetCats.size == 9) 3 else if (targetCats.size <= 4) 2 else 3
+                    Column {
+                        targetCats.chunked(targetCols).forEachIndexed { idx, row ->
+                            if (idx > 0) Gap(8.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { cat ->
+                                    val vis = categoryVisual(cat)
+                                    val tileShape = RoundedCornerShape(18.dp)
+                                    Row(
+                                        Modifier
+                                            .weight(1f)
+                                            .pressable { save(cat) }
+                                            .clip(tileShape)
+                                            .background(c.glassSurfaceSoft, tileShape)
+                                            .padding(horizontal = 10.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        VectorIcon(
+                                            icon = vis.icon,
+                                            tint = vis.tint(c.dark),
+                                            size = 24.dp,
+                                            strokeWidth = 2.15.dp,
+                                        )
+                                        Spacer(Modifier.width(9.dp))
+                                        LText(cat.name, 15, FontWeight.SemiBold, color = c.ink, maxLines = 1)
+                                    }
+                                }
+                                repeat(targetCols - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Gap(8.dp)
+        }
+
+        // 入账撤销胶囊
+        AnimatedVisibility(
+            visible = lastSavedAmount != null && lastSavedId != null,
+            enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+            exit = fadeOut(tween(180)) + shrinkVertically(tween(180)),
+        ) {
+            val savedMsg = lastSavedAmount ?: ""
+            val savedId = lastSavedId
+            val toastShape = RoundedCornerShape(50)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(toastShape)
+                    .background(c.glassSurfaceStrong, toastShape)
+                    .border(1.dp, c.income.copy(alpha = 0.45f), toastShape)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CategoryBadge(cat = lastSavedCat, size = 26.dp, iconSize = 14.dp, corner = 8.dp)
+                Spacer(Modifier.width(10.dp))
+                LText("已记 $savedMsg", 14, FontWeight.Medium, color = c.ink, modifier = Modifier.weight(1f), maxLines = 1)
                 LText(
                     "撤销",
-                    13,
+                    14,
                     weight = FontWeight.Bold,
                     color = c.vermilion,
-                    modifier = Modifier.pressable {
-                        scope.launch {
-                            AppGraph.entries.softDelete(savedId)
-                            lastSavedId = null
-                            lastSavedText = null
+                    modifier = Modifier
+                        .pressable {
+                            if (savedId != null) {
+                                scope.launch {
+                                    AppGraph.entries.softDelete(savedId)
+                                    lastSavedId = null
+                                    lastSavedCat = null
+                                    lastSavedAmount = null
+                                }
+                            }
                         }
-                    }.padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }
 
+        // 大号圆角毛玻璃数字键盘
         NumPad(
             allowDecimal = currencyDigits(currency) > 0,
             onKey = { k ->
@@ -228,6 +421,24 @@ fun EntryScreen(onSaved: () -> Unit) {
 }
 
 @Composable
+private fun KindPill(label: String, selected: Boolean, activeColor: Color, onClick: () -> Unit) {
+    val c = LT.c
+    val shape = RoundedCornerShape(50)
+    val bg by animateColorAsState(if (selected) activeColor else Color.Transparent, tween(220), label = "kpBg")
+    val fg by animateColorAsState(if (selected) c.onVermilion else c.inkSoft, tween(220), label = "kpFg")
+    Box(
+        Modifier
+            .pressable(onClick)
+            .clip(shape)
+            .background(bg, shape)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        LText(label, 14, FontWeight.SemiBold, fg)
+    }
+}
+
+@Composable
 private fun NumPad(allowDecimal: Boolean, onKey: (String) -> Unit) {
     val c = LT.c
     val rows = listOf(
@@ -236,15 +447,32 @@ private fun NumPad(allowDecimal: Boolean, onKey: (String) -> Unit) {
         listOf("7", "8", "9"),
         listOf(if (allowDecimal) "." else "C", "0", "⌫"),
     )
-    Column(Modifier.fillMaxWidth().background(c.paperDeep)) {
-        rows.forEach { row ->
-            Row {
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        corner = 26.dp,
+        contentPadding = PaddingValues(10.dp),
+    ) {
+        rows.forEachIndexed { idx, row ->
+            if (idx > 0) Gap(8.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { k ->
+                    val keyShape = RoundedCornerShape(18.dp)
                     Box(
-                        Modifier.weight(1f).height(52.dp).pressable { onKey(k) },
+                        Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .pressable { onKey(k) }
+                            .clip(keyShape)
+                            .background(c.glassSurfaceSoft, keyShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        LText(k, 24, serif = true)
+                        if (k == "⌫") {
+                            VectorIcon(AppIcon.BACKSPACE, tint = c.ink, size = 26.dp, strokeWidth = 2.1.dp)
+                        } else {
+                            LText(k, 26, FontWeight.SemiBold, color = c.ink)
+                        }
                     }
                 }
             }

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <!-- HUST 一卡通服务当前仍使用 http://ecard.m.hust.edu.cn:80/wechat-web -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">ecard.m.hust.edu.cn</domain>
-    </domain-config>
+    <!-- 信任系统 CA 与用户安装的 CA 证书（便于自建 TLS 网关/代理），同时允许局域网/校园网 HTTP 服务 -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

@@ -27,10 +27,15 @@ fun fmtMinor(minor: Long, cur: String): String =
 
 fun fmt(m: Money) = symbol(m.currency) + fmtMinor(m.minor, m.currency)
 
-/** 日历格里的紧凑金额：不带小数。 */
+/** 日历格里的紧凑金额：不带小数，超大金额自动压缩防溢出。 */
 fun fmtShort(minor: Long, cur: String): String {
     val v = BigDecimal.valueOf(minor, currencyDigits(cur)).toDouble()
-    return if (v >= 1000) "%.1fk".format(v / 1000) else "%.0f".format(v)
+    return when {
+        v >= 1_000_000 -> "%.1fm".format(v / 1_000_000)
+        v >= 10_000 -> "%.0fk".format(v / 1000)
+        v >= 1000 -> "%.1fk".format(v / 1000)
+        else -> "%.0f".format(v)
+    }
 }
 
 /** 字符串 → 最小单位，禁用浮点；非法返回 0。 */

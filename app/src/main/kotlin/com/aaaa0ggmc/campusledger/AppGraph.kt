@@ -3,9 +3,15 @@ package com.aaaa0ggmc.campusledger
 import android.content.Context
 import com.aaaa0ggmc.campusledger.agent.AgentGateway
 import com.aaaa0ggmc.campusledger.agent.AgentGrant
+import com.aaaa0ggmc.campusledger.agent.AiAgentLoop
+import com.aaaa0ggmc.campusledger.agent.AiChatMessage
+import com.aaaa0ggmc.campusledger.agent.AiEndpointConfig
+import com.aaaa0ggmc.campusledger.agent.AiProvider
+import com.aaaa0ggmc.campusledger.agent.AiToolTrace
 import com.aaaa0ggmc.campusledger.agent.AmountPrecision
 import com.aaaa0ggmc.campusledger.agent.DisclosureLevel
 import com.aaaa0ggmc.campusledger.agent.GrantStore
+import com.aaaa0ggmc.campusledger.agent.KoogLlmService
 import com.aaaa0ggmc.campusledger.core.AuditLog
 import com.aaaa0ggmc.campusledger.core.Clock
 import com.aaaa0ggmc.campusledger.core.EntryRepository
@@ -42,6 +48,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+data class AiSession(
+    val id: String,
+    val title: String,
+    val updatedAtMillis: Long,
+    val messages: List<AiChatMessage>,
+)
+
 /**
  * 组装根：整个 :app 里唯一引用 :data / :importers / :agent 实现的地方。
  * 所有 UI 页面只消费这里暴露的 :core 接口与状态。
@@ -65,8 +78,21 @@ object AppGraph {
     private val _grantsFlow = MutableStateFlow<List<AgentGrant>>(emptyList())
     val grantsFlow: StateFlow<List<AgentGrant>> = _grantsFlow.asStateFlow()
 
+    private val _aiConfig = MutableStateFlow(AiEndpointConfig())
+    val aiConfig: StateFlow<AiEndpointConfig> = _aiConfig.asStateFlow()
+
+    private val _aiSessions = MutableStateFlow<List<AiSession>>(emptyList())
+    val aiSessions: StateFlow<List<AiSession>> = _aiSessions.asStateFlow()
+
+    private val _activeAiSessionId = MutableStateFlow<String?>(null)
+    val activeAiSessionId: StateFlow<String?> = _activeAiSessionId.asStateFlow()
+
+    val llmService = KoogLlmService()
+
     private lateinit var persistentGrantStore: PersistentGrantStore
     lateinit var agentGateway: AgentGateway
+        private set
+    lateinit var aiLoop: AiAgentLoop
         private set
     lateinit var hust: HustSessionController
         private set
@@ -95,6 +121,13 @@ object AppGraph {
             container = dc
             persistentGrantStore = PersistentGrantStore(dc, _grantsFlow, scope)
             agentGateway = AgentGateway(dc.entries, persistentGrantStore, dc.auditLog, dc.clock)
+            aiLoop = AiAgentLoop(
+                llmService = llmService,
+                gateway = agentGateway,
+                meta = dc.meta,
+                clock = dc.clock,
+                activeLedgerId = { _activeLedgerId.value },
+            )
             hust = HustSessionController(dc.safeStorage)
         }
         val dc = requireContainer()
@@ -102,6 +135,8 @@ object AppGraph {
             dc.meta.ensureDefaults()
             dc.auditLog.loadIfNeeded()
             persistentGrantStore.load()
+            loadAiConfig(dc)
+            loadAiSessions(dc)
             hust.restoreFromSafeStorage()
             dc.getMeta(KEY_THEME)?.let { raw ->
                 runCatching { ThemeMode.valueOf(raw) }.getOrNull()?.let { _themeMode.value = it }
@@ -136,8 +171,215 @@ object AppGraph {
         persistentGrantStore.revoke(agentId)
     }
 
+    fun saveAiConfig(config: AiEndpointConfig) {
+        _aiConfig.value = config
+        val dc = requireContainer()
+        scope.launch {
+            val publicJson = JSONObject()
+                .put("provider", config.provider.name)
+                .put("baseUrl", config.baseUrl)
+                .put("model", config.model)
+                .put("agentId", config.agentId.ifBlank { "campus-ai" })
+                .toString()
+            dc.putMeta(KEY_AI_CONFIG, publicJson)
+
+            val headersObj = JSONObject()
+            config.customHeaders.forEach { (k, v) -> headersObj.put(k, v) }
+            val secretJson = JSONObject()
+                .put("apiKey", config.apiKey)
+                .put("headers", headersObj)
+                .toString()
+            if (dc.safeStorage.isAvailable) {
+                dc.safeStorage.putSecret(KEY_AI_SECRETS, secretJson)
+            } else {
+                dc.putMeta(KEY_AI_SECRETS_FALLBACK, secretJson)
+            }
+        }
+    }
+
+    suspend fun ensureBuiltInAiGrant(agentId: String = _aiConfig.value.agentId) {
+        val dc = requireContainer()
+        val id = agentId.trim().ifBlank { "campus-ai" }
+        val ledgerIds = dc.meta.observeLedgers().first().map { it.id }.toSet().ifEmpty { setOf(1L) }
+        val now = dc.clock.nowMillis()
+        saveGrant(
+            AgentGrant(
+                agentId = id,
+                ledgerIds = ledgerIds,
+                level = DisclosureLevel.MASKED,
+                fromMillis = now - 365L * 86_400_000L,
+                toMillis = now + 365L * 86_400_000L,
+                amountPrecision = AmountPrecision.YUAN,
+                maxRows = 100,
+                expiresAtMillis = null,
+                revoked = false,
+            ),
+        )
+    }
+
+    private suspend fun loadAiConfig(dc: DataContainer) {
+        val pubRaw = dc.getMeta(KEY_AI_CONFIG)
+        val secRaw = if (dc.safeStorage.isAvailable) {
+            dc.safeStorage.getSecret(KEY_AI_SECRETS)
+        } else {
+            dc.getMeta(KEY_AI_SECRETS_FALLBACK)
+        }
+        var cfg = AiEndpointConfig()
+        if (!pubRaw.isNullOrBlank()) {
+            runCatching {
+                val o = JSONObject(pubRaw)
+                val provider = runCatching { AiProvider.valueOf(o.optString("provider")) }
+                    .getOrDefault(AiProvider.OPENAI)
+                cfg = cfg.copy(
+                    provider = provider,
+                    baseUrl = o.optString("baseUrl", provider.defaultBaseUrl),
+                    model = o.optString("model", provider.defaultModel),
+                    agentId = o.optString("agentId", "campus-ai").ifBlank { "campus-ai" },
+                )
+            }
+        }
+        if (!secRaw.isNullOrBlank()) {
+            runCatching {
+                val s = JSONObject(secRaw)
+                val headersMap = LinkedHashMap<String, String>()
+                val ho = s.optJSONObject("headers")
+                if (ho != null) {
+                    val keys = ho.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        headersMap[k] = ho.optString(k)
+                    }
+                }
+                cfg = cfg.copy(
+                    apiKey = s.optString("apiKey", ""),
+                    customHeaders = headersMap,
+                )
+            }
+        }
+        _aiConfig.value = cfg
+    }
+
+    fun newAiSession() {
+        _activeAiSessionId.value = null
+    }
+
+    fun selectAiSession(id: String) {
+        if (_aiSessions.value.any { it.id == id }) {
+            _activeAiSessionId.value = id
+        }
+    }
+
+    fun deleteAiSession(id: String) {
+        val next = _aiSessions.value.filterNot { it.id == id }
+        _aiSessions.value = next
+        if (_activeAiSessionId.value == id) {
+            _activeAiSessionId.value = next.firstOrNull()?.id
+        }
+        persistAiSessionsAsync(next)
+    }
+
+    fun saveAiSessionMessages(messages: List<AiChatMessage>) {
+        if (messages.isEmpty()) return
+        val now = requireContainer().clock.nowMillis()
+        val curId = _activeAiSessionId.value ?: "s_$now"
+        val firstUser = messages.firstOrNull { it.role == "user" }?.content?.trim().orEmpty()
+        val title = firstUser.ifBlank { "新对话" }.take(24)
+        val updated = AiSession(
+            id = curId,
+            title = title,
+            updatedAtMillis = now,
+            messages = messages,
+        )
+        val next = (listOf(updated) + _aiSessions.value.filterNot { it.id == curId }).take(30)
+        _activeAiSessionId.value = curId
+        _aiSessions.value = next
+        persistAiSessionsAsync(next)
+    }
+
+    private fun persistAiSessionsAsync(sessions: List<AiSession>) {
+        val dc = requireContainer()
+        scope.launch {
+            val arr = JSONArray()
+            sessions.forEach { s ->
+                val msgsArr = JSONArray()
+                s.messages.forEach { m ->
+                    val tracesArr = JSONArray()
+                    m.traces.forEach { t ->
+                        tracesArr.put(
+                            JSONObject()
+                                .put("n", t.toolName)
+                                .put("s", t.summary)
+                                .put("ok", t.ok)
+                                .put("a", t.arguments)
+                                .put("r", t.resultPreview),
+                        )
+                    }
+                    msgsArr.put(
+                        JSONObject()
+                            .put("role", m.role)
+                            .put("content", m.content)
+                            .put("traces", tracesArr),
+                    )
+                }
+                arr.put(
+                    JSONObject()
+                        .put("id", s.id)
+                        .put("title", s.title)
+                        .put("ts", s.updatedAtMillis)
+                        .put("messages", msgsArr),
+                )
+            }
+            dc.putMeta(KEY_AI_SESSIONS, arr.toString())
+        }
+    }
+
+    private suspend fun loadAiSessions(dc: DataContainer) {
+        val raw = dc.getMeta(KEY_AI_SESSIONS) ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<AiSession>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val msgsArr = o.optJSONArray("messages") ?: JSONArray()
+                val msgs = mutableListOf<AiChatMessage>()
+                for (j in 0 until msgsArr.length()) {
+                    val m = msgsArr.getJSONObject(j)
+                    val tArr = m.optJSONArray("traces") ?: JSONArray()
+                    val traces = mutableListOf<AiToolTrace>()
+                    for (k in 0 until tArr.length()) {
+                        val t = tArr.getJSONObject(k)
+                        traces += AiToolTrace(
+                            toolName = t.optString("n"),
+                            summary = t.optString("s"),
+                            ok = t.optBoolean("ok", true),
+                            arguments = t.optString("a"),
+                            resultPreview = t.optString("r"),
+                        )
+                    }
+                    msgs += AiChatMessage(
+                        role = m.optString("role", "user"),
+                        content = m.optString("content"),
+                        traces = traces,
+                    )
+                }
+                list += AiSession(
+                    id = o.getString("id"),
+                    title = o.optString("title", "对话"),
+                    updatedAtMillis = o.optLong("ts", 0L),
+                    messages = msgs,
+                )
+            }
+            _aiSessions.value = list
+            _activeAiSessionId.value = list.firstOrNull()?.id
+        }
+    }
+
     private const val KEY_LEDGER_ID = "active_ledger_id"
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_AI_CONFIG = "ai_config_v1"
+    private const val KEY_AI_SECRETS = "ai_secrets_v1"
+    private const val KEY_AI_SECRETS_FALLBACK = "ai_secrets_fallback_v1"
+    private const val KEY_AI_SESSIONS = "ai_sessions_v1"
 }
 
 private class PersistentGrantStore(
